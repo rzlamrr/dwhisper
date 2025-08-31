@@ -1,24 +1,25 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="id">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Video Player</title>
-    <link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" rel="stylesheet">
-    <link href="https://cdnjs.cloudflare.com/ajax/libs/video.js/7.20.3/video-js.min.css" rel="stylesheet">
-    <!-- Load video.js first -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/video.js/7.20.3/video.min.js"></script>
-    <!-- Load HLS support -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/videojs-contrib-hls/5.15.0/videojs-contrib-hls.min.js"></script>
-    <!-- Updated dash.js to a compatible version -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/dashjs/4.0.1/dash.all.min.js"></script>
-    <!-- Make sure videojs-dash loads after dash.js -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/videojs-contrib-dash/4.2.1/videojs-dash.min.js"></script>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
     
+    <!-- Video.js CSS -->
+    <link href="https://vjs.zencdn.net/8.10.0/video-js.css" rel="stylesheet" />
+    <link href="https://unpkg.com/videojs-seek-buttons@4.0.0/dist/videojs-seek-buttons.css" rel="stylesheet">
+
     <style>
+        body { background-color: #111827; color: #d1d5db; }
         .video-container {
             position: relative;
             padding-top: 56.25%; /* 16:9 Aspect Ratio */
+            height: 0;
+            overflow: hidden;
+            width: 100%;
+            background-color: #000;
         }
         .video-container .video-js {
             position: absolute;
@@ -27,69 +28,134 @@
             width: 100%;
             height: 100%;
         }
+        
+        /* --- START: Custom Styles for Seek Buttons --- */
+
+        /* 1. Fix Ugly Icons in Control Bar */
+        .vjs-seek-button .vjs-icon-placeholder::before {
+            font-size: 1.8em;
+            line-height: 1.67;
+        }
+        .vjs-seek-button.skip-back .vjs-icon-placeholder::before {
+            content: '⟲'; /* Unicode for rewind symbol */
+        }
+        .vjs-seek-button.skip-forward .vjs-icon-placeholder::before {
+            content: '⟳'; /* Unicode for forward symbol */
+        }
+        .vjs-seek-button { width: 4em !important; }
+
+        /* 2. Center Overlay for Tap-to-Seek */
+        .seek-overlay {
+            position: absolute;
+            top: 0;
+            width: 40%; /* Area tap yang lebih kecil agar tidak mengganggu tombol play */
+            height: calc(100% - 40px); /* Hindari tumpang tindih dengan control bar */
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            z-index: 1; /* Pastikan di atas video */
+            cursor: pointer;
+        }
+        #seek-overlay-left { left: 0; }
+        #seek-overlay-right { right: 0; }
+
+        .seek-indicator {
+            font-size: 4em;
+            color: rgba(255, 255, 255, 0.8);
+            padding: 0.2em 0.5em;
+            border-radius: 50%;
+            background-color: rgba(0, 0, 0, 0.5);
+            opacity: 0;
+            transition: opacity 0.5s ease-out;
+            pointer-events: none; /* Agar tidak bisa diklik */
+        }
+
+        .seek-indicator.show {
+            opacity: 1;
+            transition: opacity 0.1s ease-in;
+        }
+
+        /* --- END: Custom Styles --- */
     </style>
 </head>
-<body class="bg-gray-100 min-h-screen">
-    <div class="container mx-auto px-4 py-8">
-        <div class="mb-4">
-            <a href="/" class="text-blue-500 hover:underline">&larr; Back to all videos</a>
-        </div>
+<body class="font-sans">
+    <div class="container mx-auto p-4 sm:p-6 lg:p-8">
+        <header class="mb-4">
+            <a href="{{ url_for('browser') }}" class="text-blue-400 hover:text-blue-300 hover:underline">&larr; Kembali ke Browser</a>
+        </header>
         
-        <div class="bg-white rounded-lg shadow-md p-6">
-            <h1 class="text-2xl font-bold mb-4">Video Player</h1>
-            
+        <div class="bg-gray-800 rounded-lg shadow-xl overflow-hidden">
             <div class="video-container">
-                <video
-                    id="my-video"
-                    class="video-js vjs-big-play-centered"
-                    controls
-                    preload="auto"
-                    width="640"
-                    height="360"
-                    data-setup='{"html5": {"hls": {"withCredentials": true}}}'
-                >
-                    <source src="{{ hls_url }}" type="application/x-mpegURL">
-                    <source src="{{ dash_url }}" type="application/dash+xml">
-                    <p class="vjs-no-js">
-                        To view this video please enable JavaScript, and consider upgrading to a
-                        web browser that supports HTML5 video
-                    </p>
+                <video id="my-video" class="video-js vjs-big-play-centered" controls preload="auto" crossorigin="anonymous">
+                    {% if subtitle_url %}
+                    <track kind="subtitles" src="{{ subtitle_url }}" srclang="en" label="Subtitle" default>
+                    {% endif %}
                 </video>
-            </div>
-            
-            <div class="mt-4">
-                <h3 class="font-medium mb-2">Stream URLs:</h3>
-                <ul class="space-y-1">
-                    <li>
-                        <a href="{{ hls_url }}" class="text-blue-500 hover:underline" target="_blank">HLS Stream</a>
-                    </li>
-                    <li>
-                        <a href="{{ dash_url }}" class="text-blue-500 hover:underline" target="_blank">DASH Stream</a>
-                    </li>
-                </ul>
+                <!-- Overlays for center seeking -->
+                <div id="seek-overlay-left" class="seek-overlay">
+                    <span id="seek-indicator-left" class="seek-indicator">⟲ 10s</span>
+                </div>
+                <div id="seek-overlay-right" class="seek-overlay">
+                    <span id="seek-indicator-right" class="seek-indicator">10s ⟳</span>
+                </div>
             </div>
         </div>
     </div>
+
+    <!-- Libraries -->
+    <script src="https://vjs.zencdn.net/8.10.0/video.min.js"></script>
+    <script src="https://unpkg.com/@videojs/http-streaming@3.4.0/dist/videojs-http-streaming.min.js"></script>
+    <script src="https://unpkg.com/videojs-seek-buttons@4.0.0/dist/videojs-seek-buttons.min.js"></script>
+
     <script>
         document.addEventListener('DOMContentLoaded', function() {
-            var player = videojs('my-video', {
-                techOrder: ["html5"],
-                sources: [
-                    {
-                        src: "{{ hls_url }}",
-                        type: "application/x-mpegURL"
-                    },
-                    {
-                        src: "{{ dash_url }}",
-                        type: "application/dash+xml"
-                    }
-                ]
-            });
-            
-            player.on('error', function() {
-                console.log('Video player error:', player.error());
+            const playerOptions = {
+                autoplay: false,
+                controls: true,
+                responsive: true,
+                fluid: true,
+                sources: [{ src: "{{ hls_url }}", type: 'application/x-mpegURL' }],
+                plugins: {
+                    seekButtons: { forward: 10, back: 10 }
+                }
+            };
+
+            const player = videojs('my-video', playerOptions, function onPlayerReady() {
+                videojs.log('Player siap!');
+
+                // Center Seek Logic
+                const seekOverlayLeft = document.getElementById('seek-overlay-left');
+                const seekOverlayRight = document.getElementById('seek-overlay-right');
+                const indicatorLeft = document.getElementById('seek-indicator-left');
+                const indicatorRight = document.getElementById('seek-indicator-right');
+                let timeout;
+
+                function showIndicator(indicator) {
+                    clearTimeout(timeout);
+                    indicatorLeft.classList.remove('show');
+                    indicatorRight.classList.remove('show');
+                    
+                    indicator.classList.add('show');
+                    timeout = setTimeout(() => {
+                        indicator.classList.remove('show');
+                    }, 500);
+                }
+
+                seekOverlayLeft.addEventListener('click', () => {
+                    const newTime = player.currentTime() - 10;
+                    player.currentTime(newTime < 0 ? 0 : newTime);
+                    showIndicator(indicatorLeft);
+                });
+
+                seekOverlayRight.addEventListener('click', () => {
+                    const newTime = player.currentTime() + 10;
+                    const duration = player.duration();
+                    player.currentTime(newTime > duration ? duration : newTime);
+                    showIndicator(indicatorRight);
+                });
             });
         });
     </script>
 </body>
 </html>
+
